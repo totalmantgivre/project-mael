@@ -1,6 +1,7 @@
 import pygame
 import math
 import time
+import random
 
 pygame.init()
 
@@ -18,14 +19,12 @@ COLS = WIDTH // CELL_SIZE
 TOWER_TYPES = {
     0: {"type": "normal", "range": 140, "cooldown": 70, "damage": 2, "color": (200,200,255)},   # Archer
     1: {"type": "sniper", "range": 300, "cooldown": 333, "damage": 20, "color": (100,100,255)}, # Sniper
-    2: {"type": "mage", "range": 110, "cooldown": 200, "damage": 1, "fire_duration": 180, "tick":0.025, "color": (255,100,100)},  #mage
+    2: {"type": "mage", "range": 110, "cooldown": 200, "damage": 1, "fire_duration": 400, "tick":0.025, "color": (255,100,100)},  #mage
     3: {"type": "bomb", "range": 125, "cooldown": 108*2, "damage": 2, "splash_radius":80, "color":(255,165,0)},   #bomber
-    4: {"type": "warrior", "range": 40, "cooldown": 140, "damage": 10, "splash_radius":50, "color":(50,50,50)},   #warrior
-    5: {"type": "shoot", "range": 140, "cooldown": 20, "damage": 0.6, "color":(10,250,50)},   #shooter
-    6: {"type": "crossbowman", "range": 140, "cooldown": 70, "damage": 1, "color":(153,102,0)}   #bomber
+    4: {"type": "warrior", "range": 40, "cooldown": 140, "damage": 5, "splash_radius":40, "color":(50,50,50)},   #warrior
+    5: {"type": "shoot", "range": 140, "cooldown": 30, "damage": 0.5, "color":(10,250,50)},   #shooter
+    6: {"type": "crossbow", "range": 100, "cooldown": 140, "damage": 2, "color":(153,102,0)}   #crossbow
 }
-
-
 
 # COST AND PV
 
@@ -33,12 +32,11 @@ TOWER_COST = {0:200,1:500,2:300,3:300,4:300,5:500,6:400}
 money = 400
 lives = 20
 
-
 def reset_game():
     global money, lives 
     global enemies, towers
     global selected_tower, selected_tower_type
-    global wave_manager
+    global wave_manager, path
 
     money = 400
     lives = 20
@@ -46,10 +44,15 @@ def reset_game():
     towers.clear()
     selected_tower = None
     selected_tower_type = None
+    path = get_random_path()
+    waves_data = get_random_wave()
     wave_manager = WaveManager(waves_data)
+
+font = pygame.font.SysFont(None, 24)
 
 def end_screen():
     run = True
+    end_clock = pygame.time.Clock()
     while run:
       screen.fill((0, 0, 0))
       text = font.render("u lost,skill issue,r to restart", True, (255, 255, 255))
@@ -60,6 +63,7 @@ def end_screen():
                reset_game()
                run = False
       pygame.display.flip()
+      end_clock.tick(60)
       
 def win_screen():
     run = True
@@ -95,7 +99,8 @@ class Enemy:
             tx, ty = self.path[self.index + 1]
             dx, dy = tx - self.x, ty - self.y
             dist = math.hypot(dx, dy)
-            if dist < self.speed:
+            if dist <= self.speed:
+                self.x, self.y = tx, ty
                 self.index += 1
             else:
                 self.x += self.speed * dx / dist
@@ -116,7 +121,7 @@ class Enemy:
 # BULLETS
 
 class Projectile:
-    def __init__(self, x, y, target, speed=5, damage=1,fire=False, pierce=False, kind="normal", splash_radius=0, fire_duration=0):
+    def __init__(self, x, y, target, speed=1, damage=1,fire=False, pierce=False, kind="normal", splash_radius=0, fire_duration=0):
         self.x = x
         self.y = y
         self.target = target
@@ -129,7 +134,9 @@ class Projectile:
         self.splash_radius = splash_radius
         self.fire_duration = fire_duration
         self.hit_enemies = set()
-        # Direction toward the target when fired
+        self.max_distance = 1000
+        self.distance_traveled = 0
+
         dx = target.x - x
         dy = target.y - y
         dist = math.hypot(dx, dy)
@@ -160,18 +167,27 @@ class Projectile:
     def update(self):
         if not self.alive:
             return
-        if not self.pierce:
-        if self.target in enemies and self.target.hp > 0:
+        if (self.target in enemies and self.target.hp > 0 and self.target not in self.hit_enemies):
+
                dx = self.target.x - self.x
                dy = self.target.y - self.y
                dist = math.hypot(dx, dy)
 
-               if dist != 0:
+               if dist > 0:
                    self.dx = dx / dist
                    self.dy = dy / dist
+                   
+        move_x = self.dx * (self.speed/2)
+        move_y = self.dy * (self.speed/2)
 
-           self.x += self.dx * self.speed
-           self.y += self.dy * self.speed
+        self.x += move_x
+        self.y += move_y
+
+        self.distance_traveled += math.hypot(move_x, move_y)
+
+        if self.distance_traveled >= self.max_distance:
+          self.alive = False
+          return
 
         for enemy in enemies:
             if enemy in self.hit_enemies:
@@ -180,36 +196,33 @@ class Projectile:
             if enemy.hp <= 0:
                 continue
     
-            distance = math.hypot(
-                enemy.x - self.x,
-                enemy.y - self.y
-            )
+            distance = math.hypot(enemy.x - self.x, enemy.y - self.y)
 
-            if distance <= 15:
+            if distance <= 17:
                 self.hit_enemy(enemy)
 
                 if not self.pierce:
-                    self.alive = False
-                    break
+                 self.alive = False
+                 break
 
         if (self.x < 0 or self.x > WIDTH or self.y < 0 or self.y > HEIGHT):
-            self.alive = False
-
+             self.alive = False
+             return
 
     def draw(self,surf):
         if self.kind=="normal":
-            pygame.draw.line(surf,(0,255,0),(self.x,self.y),(self.x-3,self.y-3),6)
+            pygame.draw.line(surf,(0,255,0),(self.x,self.y),(self.x-3,self.y-3),10)
         elif self.kind=="mage":
             pygame.draw.circle(surf,(255,0,0),(int(self.x),int(self.y)),6)
         elif self.kind=="sniper":
-            pygame.draw.circle(surf,(0,0,255),(int(self.x),int(self.y)),5)
+            pygame.draw.line(surf,(0, 0, 255),(int(self.x),int(self.y)),(int(self.x - 10), int(self.y - 10)),10)
         elif self.kind=="bomb":
             pygame.draw.circle(surf,(255,165,0),(int(self.x),int(self.y)),8)
         elif self.kind=="warrior":
-            pygame.draw.circle(surf,(50,50,50),(int(self.x),int(self.y)),6)
+            pygame.draw.line(surf,(50,50,50),(int(self.x),int(self.y)),(int(self.x - 3), int(self.y - 3)),6)
         elif self.kind=="shoot":
             pygame.draw.circle(surf,(10,255,50),(int(self.x),int(self.y)),7)
-        elif self.kind == "crossbowman": 
+        elif self.kind == "crossbow": 
              pygame.draw.circle(surf,(153,102,0),(int(self.x),int(self.y)),7)
 # TOWERS
 
@@ -224,55 +237,61 @@ class Tower:
         self.targeting="closest"
         self.current_target = None
         self.level = 1
-        self.upgrade_cost = 100 * (self.level ** 1.5)
+        self.upgrade_cost = 100 * self.level
         self.range = stats.get("range",0)
         self.cooldown = stats.get("cooldown",0)
         self.damage = stats.get("damage",0)
         self.total_spent = TOWER_COST[tower_type]  #sell stuff idk
         if self.kind=="mage":
-            self.fire_duration = stats["fire_duration"] + (20 * self.level - 20)
+            self.fire_duration = stats["fire_duration"] + (40 * self.level - 40)
             self.tick = stats["tick"]
-        if self.kind=="bomb":
-            self.splash_radius = stats["splash_radius"] + (10 * self.level - 10)
+        if self.kind==["bomb", "warrior"]:
+            self.splash_radius = stats["splash_radius"] + (20 * self.level - 20)
    
     def upgrade(self):
         global money
-        if (self.level >= 4 and wave_manager.next_wave_id <= 11) or money < self.upgrade_cost or self.level >= 6:
+        if (self.level >= 3 and wave_manager.next_wave_id <= 14) or money < self.upgrade_cost or self.level >= 9 or (self.level >= 6 and wave_manager.next_wave_id <= 26):
            return False
         money -= self.upgrade_cost
         self.total_spent += self.upgrade_cost
         self.level += 1
+        early = self.level < 6
         if self.kind=="normal":
-            self.upgrade_cost = int(self.upgrade_cost*1.5)
+            self.upgrade_cost = int(self.upgrade_cost * (1.5 if early else 1))
             self.damage += 1.33
             if self.range: self.range += 20
             if self.cooldown: self.cooldown = max(1,int(self.cooldown*1))
         elif self.kind=="sniper":
-            self.upgrade_cost = int(self.upgrade_cost*3)
+            self.upgrade_cost = int(self.upgrade_cost * (2 if early else 1.5))
             self.damage *= 2
             if self.range: self.range += 100
+            if self.cooldown: self.cooldown = max(1,int(self.cooldown*0.9))
         elif self.kind=="bomb":
-            self.upgrade_cost = int(self.upgrade_cost * 2)
+            self.upgrade_cost = int(self.upgrade_cost * (1.5 if early else 1))
             self.damage +=1
-            if self.range: self.range += 10
+            if self.range: self.range += 15
             if self.cooldown: self.cooldown = max(1,int(self.cooldown*0.9))
         elif self.kind=="mage":
-            self.upgrade_cost = int(self.upgrade_cost * 2)
+            self.upgrade_cost = int(self.upgrade_cost * (1.5 if early else 1))
             self.damage *= 1.3
-            self.fire_duration += 40
+            self.fire_duration += 80
             if self.range: self.range += 30
             if self.cooldown: self.cooldown = max(1,int(self.cooldown*1))
         elif self.kind=="warrior":
-            self.upgrade_cost = int(self.upgrade_cost * 2)
+            self.upgrade_cost = int(self.upgrade_cost * (1.5 if early else 1))
             if self.range: self.range += 10
-            self.damage += 5
+            self.damage += 2.5
             if self.cooldown: self.cooldown = max(1,int(self.cooldown*0.9))
         elif self.kind=="shoot":
-            self.upgrade_cost = int(self.upgrade_cost * 3)
-            self.damage += 0.3
+            self.upgrade_cost = int(self.upgrade_cost * (2 if early else 1.5))
+            self.damage += 0.1
             if self.cooldown: self.cooldown = max(1,int(self.cooldown*0.5))
             if self.range: self.range += 30
-
+        elif self.kind=="crossbow":
+            self.upgrade_cost = int(self.upgrade_cost * (1.5 if early else 1))
+            self.damage += 0.75
+            if self.cooldown: self.cooldown = max(1,int(self.cooldown*0.9))
+            if self.range: self.range += 25
         return True
 
     def change_targeting(self):
@@ -302,18 +321,18 @@ class Tower:
         if self.kind=="mage":
             fire=True
             dmg=self.tick
-        pierce=self.kind == "crossbowman"
+        pierce=self.kind == "crossbow"
         splash=getattr(self,"splash_radius",0)
        
-        projectile_speed = 5
+        projectile_speed = 4
         if self.kind == "sniper":
-            projectile_speed = 15
+            projectile_speed = 10
         elif self.kind == "shoot":
-            projectile_speed = 8
-        elif self.kind == "crossbowman":
-            projectile_speed = 7
-        elif self.kind == "mage":
             projectile_speed = 6
+        elif self.kind == "crossbow":
+            projectile_speed = 1
+        elif self.kind == "mage":
+            projectile_speed = 1
 
         self.projectiles.append(Projectile(self.x,self.y,target,damage=dmg,fire=fire,pierce=pierce,kind=kind,splash_radius=splash,fire_duration=self.fire_duration if self.kind == "mage" else 0))
         self.timer=self.cooldown
@@ -334,13 +353,36 @@ class Tower:
         txt = font.render(self.targeting.capitalize(), True, (255, 255, 0))
         surf.blit(txt, (self.x - txt.get_width() // 2, self.y - 30))
 
-
 # PATH
+def P(c, r):
+    return (c * CELL_SIZE + CELL_SIZE // 2,r * CELL_SIZE + CELL_SIZE // 2)
 
-path=[]
-def P(c,r):
-    return (c*CELL_SIZE+CELL_SIZE//2,r*CELL_SIZE+CELL_SIZE//2)
-path+=[P(0,6),P(4,6),P(4,3),P(8,3),P(8,8),P(2,8),P(2,2),P(10,2),P(10,10),P(14,10),P(14,4),P(18,4),P(18,7),P(21,7)]
+def get_random_path():
+    paths = [
+        [
+            P(0,6), P(4,6), P(4,3), P(8,3),
+            P(8,8), P(2,8), P(2,2), P(10,2),
+            P(10,10), P(14,10), P(14,4),
+            P(18,4), P(18,7), P(21,7)
+        ],
+        [
+            P(0,6), P(0,2), P(5,2), P(5,9),
+            P(10,9), P(10,4), P(15,4),
+            P(15,10), P(21,10)
+        ],
+        [
+            P(0,6), P(3,6), P(3,10), P(8,10),
+            P(8,5), P(12,5), P(12,2),
+            P(17,2), P(17,8), P(21,8)
+        ],
+        [
+            P(0,6), P(4,6), P(4,1), P(9,1),
+            P(9,7), P(6,7), P(6,10),
+            P(14,10), P(14,5), P(21,5)
+        ]
+      ]
+    return random.choice(paths)
+path = get_random_path()
 
 def draw_rounded_path(surf,path,width):
     if len(path)<2: return
@@ -368,37 +410,124 @@ def is_on_path(px,py):
         if math.hypot(px-closest[0],py-closest[1])<CELL_SIZE/2: return True
     return False
 
-
 # WAVES
-
-waves_data = [
-    [("red",10)],
-    [("red",20),("purple",5)], #2
-    [("purple",5),("red",15),("purple",5),("yellow",3),("red",15),("yellow",5)], #3
-    [("purple",5),("red",20),("gem",1),("red",10)], #4
-    [("purple",5),("gem",1),("red",10),("purple",20)], #5
-    [("yellow",2),("red",10),("yellow",10),("purple",5),("black",1)], #6
-    [("red",15),("green",10),("gem",1),("yellow",20),("purple",10)],
-    [("red",25),("black",1),("yellow",20),("purple",15)],
-    [("red",35),("gem",1),("black",2)], #9
-    [("yellow",25),("black",1),("green",10),("red",30)],
-    [("purple",12),("gem",1),("yellow",25),("black",5)], #11
-    [("black",3),("green",15),("black",3),("purple",12),("yellow",25),("black",5)], #12
-    [("black",3),("red",40),("purple",20),("black",3),("yellow",35),("black",10),("gem",1),("god",1)], #13
-    [("elite red",10),("black",10),("elite red",10),("black",10),("elite red",10)], #14
-    [("elite red",5),("elite yellow",15),("elite purple",5),("elite purple",5),("elite red",5),("elite purple",5),("elite red",5),("black",3),("elite red",15)], #15
-    [("black",1),("elite red",20),("elite green",10),("elite purple",15),("elite green",5),("elite black",1),("elite green",10)], #16
-    [("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite black",1)], #17
-    [("elite red",30),("elite yellow",15),("elite purple",15),("elite yellow",15),("black",20)], #18
-    [("elite red",15),("elite green",10),("elite yellow",20),("elite green",10),("elite purple",20),], #19
-    [("elite red",25),("elite yellow",20),("elite purple",15),("elite red",25),("elite yellow",20),("elite purple",15),("elite red",25),("elite yellow",20),("elite purple",15),("elite black",5)], #20
-    [("elite purple",50),("elite black",10)],
-    [("elite black",3),("elite yellow",5),("elite black",3),("elite yellow",5),("elite black",3),("elite yellow",5),("elite black",3),("elite yellow",5),("elite black",3),("elite yellow",5),("elite black",3),("elite yellow",5),("elite black",3),("elite yellow",5)], #22
-    [("black",20),("elite black",3),("black",20),("elite red",50)],
-    [("elite green",10),("elite yellow",15),("black",30),("elite yellow",15),("elite black",5),("elite yellow",5),("elite black",3),("elite yellow",5),("elite black",3),("elite purple",50)], #24
-    [("elite purple",10),("black",25),("elite purple",10),("elite black",25),("black",50),("elite black",25),("elite god",1)] #
+def get_random_wave():
+    wave = [
+        [
+        [("red",10)],
+        [("red",20),("purple",5)], #2
+        [("purple",5),("red",15),("purple",5),("yellow",3),("red",15),("yellow",5)], #3
+        [("purple",5),("red",20),("gem",1),("red",10),("pink",5)], #4
+        [("purple",5),("pink",5),("gem",1),("red",10),("purple",20)], #5
+        [("yellow",2),("red",10),("yellow",10),("purple",5),("black",1)], #6
+        [("pink",15),("green",10),("gem",1),("yellow",20),("purple",10)],
+        [("red",25),("black",1),("yellow",20),("purple",15)],
+        [("pink",5),("red",5),("pink",5),("red",5),("pink",5),("red",5),("pink",5),("red",5),("gem",1),("black",2)], #9
+        [("yellow",25),("black",1),("pink",5),("green",10),("red",30)],
+        [("purple",12),("gem",1),("yellow",25),("black",5)], #11
+        [("black",3),("pink",10),("green",15),("black",3),("purple",12),("pink",15),("yellow",25),("black",5)], #12
+        [("black",3),("red",40),("purple",20),("black",3),("yellow",35),("black",10),("gem",1),("god",1)], #13
+        [("elite red",10),("black",5),("elite red",10),("black",5),("elite pink",5)], #14
+        [("elite red",5),("elite yellow",15),("elite pink",5),("elite purple",5),("elite purple",5),("elite red",5),("elite purple",5),("elite red",5),("black",3),("elite pink",5),("elite red",15)], #15
+        [("black",1),("elite red",20),("elite green",10),("elite purple",15),("elite pink",5),("elite green",5),("elite black",1),("elite green",10)], #16
+        [("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite black",1)], #17
+        [("elite red",30),("elite yellow",15),("elite purple",15),("elite yellow",15),("black",20)], #18
+        [("elite red",15),("elite green",10),("elite yellow",20),("elite green",10),("elite purple",20),], #19
+        [("elite red",25),("elite yellow",20),("elite purple",15),("elite red",25),("elite yellow",20),("elite purple",15),("elite red",25),("elite yellow",20),("elite purple",15),("elite black",5)], #20
+        [("elite pink",20),("elite purple",20),("elite black",3)],
+        [("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5)], #22
+        [("black",20),("elite black",3),("black",20),("elite pink",50)],
+        [("elite green",10),("elite yellow",15),("black",30),("elite yellow",15),("elite black",3),("elite yellow",5),("elite black",3),("elite yellow",5),("elite black",3),("elite purple",10),("elite pink",10),("elite purple",10),("elite pink",10),("elite purple",10),("elite pink",10)], #24
+        [("elite purple",10),("black",25),("elite purple",10),("elite black",5),("black",50),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite black",10),("elite god",1)], #25
+        [("godly red",10),("godly purple",3),("godly pink",5),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("godly gem",1)],
+        [("godly red",20),("godly yellow",5),("godly purple",5),("godly yellow",5),("godly pink",15)], #27
+        [("godly purple",5),("godly red",25),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1)],
+        [("godly pink",25),("godly gem",1),("godly pink",25)],
+        [("godly gem",20)], #30
+        [("godly yellow",2),("godly red",20),("godly yellow",20),("godly purple",15),("godly black",1)],
+        [("godly pink",15),("godly black",1),("godly pink",15),("godly black",1),("godly pink",15),("godly black",1),("godly purple",15),("godly black",2)],
+        [("godly purple",25),("godly black",1),("godly yellow",20),("godly green",15)],
+        [("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",5),("godly black",2)],
+        [("godly pink",19),("ultimate god",1),("godly pink",20)] #35
+        ],
+        [
+        [("red",5),("purple",1),("red",5)], #1
+        [("red",20),("purple",5)], #2
+        [("purple",5),("red",10),("yellow",2),("red",2),("yellow",2),("red",2),("yellow",2),("red",2),("yellow",5)], #3
+        [("red",10),("pink",20),("gem",1)], #4
+        [("purple",5),("gem",1),("purple",30)], #5
+        [("yellow",2),("red",10),("yellow",10),("purple",5),("black",1)], #6
+        [("pink",15),("green",10),("gem",1),("green",10)], #7
+        [("yellow",25),("yellow",20),("green",15),("black",1),("red",20)], #8
+        [("yellow",5),("pink",5),("yellow",5),("pink",5),("yellow",5),("pink",5),("yellow",5),("pink",5),("yellow",1),("pink",2),("black",1),("gem",1)], #9
+        [("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),("yellow",1),("red",1)("pink",1),("purple",1),], #10
+        [("red",20),("red",20),("pink",20),("gem",1),("black",3)], #11
+        [("black",1),("purple",10),("black",1),("purple",10),("black",1),("purple",10),], #12
+        [("black",3),("red",40),("purple",20),("black",3),("yellow",35),("black",10),("gem",1),("god",1)], #13
+        [("elite red",10),("black",5),("elite red",10),("black",5),("elite pink",5)], #14
+        [("elite red",5),("elite yellow",15),("elite pink",5),("elite purple",5),("elite purple",5),("elite red",5),("elite purple",5),("elite red",5),("black",3),("elite pink",5),("elite red",15)], #15
+        [("black",1),("elite red",20),("elite green",10),("elite purple",15),("elite pink",5),("elite green",5),("elite black",1),("elite green",10)], #16
+        [("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite black",1)], #17
+        [("elite red",30),("elite yellow",15),("elite purple",15),("elite yellow",15),("black",20)], #18
+        [("elite red",15),("elite green",10),("elite yellow",20),("elite green",10),("elite purple",20),], #19
+        [("elite red",25),("elite yellow",20),("elite purple",15),("elite red",25),("elite yellow",20),("elite purple",15),("elite red",25),("elite yellow",20),("elite purple",15),("elite black",5)], #20
+        [("elite pink",20),("elite purple",20),("elite black",3)],
+        [("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5)], #22
+        [("black",20),("elite black",3),("black",20),("elite pink",50)],
+        [("elite green",10),("elite yellow",15),("black",30),("elite yellow",15),("elite black",3),("elite yellow",5),("elite black",3),("elite yellow",5),("elite black",3),("elite purple",10),("elite pink",10),("elite purple",10),("elite pink",10),("elite purple",10),("elite pink",10)], #24
+        [("elite purple",10),("black",25),("elite purple",10),("elite black",5),("black",50),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite black",10),("elite god",1)], #25
+        [("godly red",10),("godly purple",3),("godly pink",5),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("godly gem",1)],
+        [("godly red",20),("godly yellow",5),("godly purple",5),("godly yellow",5),("godly pink",15)], #27
+        [("godly purple",5),("godly red",25),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1)],
+        [("godly pink",25),("godly gem",1),("godly pink",25)],
+        [("godly gem",20)], #30
+        [("godly yellow",2),("godly red",20),("godly yellow",20),("godly purple",15),("godly black",1)],
+        [("godly pink",15),("godly black",1),("godly pink",15),("godly black",1),("godly pink",15),("godly black",1),("godly purple",15),("godly black",2)],
+        [("godly purple",25),("godly black",1),("godly yellow",20),("godly green",15)],
+        [("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",5),("godly black",2)],
+        [("godly pink",19),("ultimate god",1),("godly pink",20)] #35
+        ],
+        [
+        [("red",5),("pink",5)],
+        [("red",20),("purple",5)], #2
+        [("pink",5),("red",15),("purple",5),("pink",3),("red",15),("pink",5)], #3
+        [("pink",5),("red",20),("gem",1),("yellow",10),("pink",5)], #4
+        [("purple",5),("red",10),("purple",20),("pink",20)], #5
+        [("yellow",2),("red",10),("yellow",10),("purple",5),("black",1)], #6
+        [("pink",10),("green",10),("gem",1),("yellow",2),("purple",1),("yellow",2),("purple",1),("yellow",2),("purple",1),("yellow",2),("purple",1),("yellow",2),("purple",1),("yellow",2),("purple",1),("yellow",2),("purple",1),("yellow",2),("purple",1),("yellow",2),("purple",1),("yellow",2),("purple",1)], #7
+        [("black",1),("red",35),("black",1)], #8
+        [("gem",1),("black",3),("gem",1)], #9
+        [("pink",25),("black",1),("yellow",5),("green",10),("red",15)], #10#
+        [("purple"25),("black",1),("yellow",25)], #11
+        [("elite black",1),("purple",20)], #12
+        [("black",3),("red",40),("purple",20),("black",3),("yellow",35),("black",10),("gem",1),("god",1)], #13
+        [("elite red",10),("black",5),("elite red",10),("black",5),("elite pink",5)], #14
+        [("elite red",5),("elite yellow",15),("elite pink",5),("elite purple",5),("elite purple",5),("elite red",5),("elite purple",5),("elite red",5),("black",3),("elite pink",5),("elite red",15)], #15
+        [("black",1),("elite red",20),("elite green",10),("elite purple",15),("elite pink",5),("elite green",5),("elite black",1),("elite green",10)], #16
+        [("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite purple",2),("elite yellow",5),("elite red",5),("elite black",1)], #17
+        [("elite red",30),("elite yellow",15),("elite purple",15),("elite yellow",15),("black",20)], #18
+        [("elite red",15),("elite green",10),("elite yellow",20),("elite green",10),("elite purple",20),], #19
+        [("elite red",25),("elite yellow",20),("elite purple",15),("elite red",25),("elite yellow",20),("elite purple",15),("elite red",25),("elite yellow",20),("elite purple",15),("elite black",5)], #20
+        [("elite pink",20),("elite purple",20),("elite black",3)],
+        [("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5),("elite black",1),("elite yellow",5)], #22
+        [("black",20),("elite black",3),("black",20),("elite pink",50)], #23
+        [("elite green",10),("elite yellow",15),("black",30),("elite yellow",15),("elite black",3),("elite yellow",5),("elite black",3),("elite yellow",5),("elite black",3),("elite purple",10),("elite pink",10),("elite purple",10),("elite pink",10),("elite purple",10),("elite pink",10)], #24
+        [("elite purple",10),("black",25),("elite purple",10),("elite black",5),("black",50),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite yellow",1),("elite purple",1),("elite pink",1),("elite black",10),("elite god",1)], #25
+        [("godly red",10),("godly purple",3),("godly pink",5),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("red",3),("godly purple",1),("godly pink",2),("godly gem",1)], #26
+        [("godly red",20),("godly yellow",5),("godly purple",5),("godly yellow",5),("godly pink",15)], #27
+        [("godly purple",5),("godly red",25),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1),("godly yellow",1),("godly pink",1)], #28
+        [("godly pink",25),("godly gem",1),("godly pink",25)], #29
+        [("godly gem",20)], #30
+        [("godly yellow",2),("godly red",20),("godly yellow",20),("godly purple",15),("godly black",1)], #31
+        [("godly pink",15),("godly black",1),("godly pink",15),("godly black",1),("godly pink",15),("godly black",1),("godly purple",15),("godly black",2)], #32
+        [("godly purple",25),("godly black",1),("godly yellow",20),("godly green",15)], #33
+        [("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",1),("godly pink",15),("godly gem",5),("godly black",2)], #34
+        [("godly black",1),("ultimate god",1),("godly black",1)] #35
+        ]
     ]
-class Wave:
+    return random.choice(wave)
+wave_data = get_random_wave()
+class Wave: 
     def __init__(self,enemy_list,interval=80):
         self.enemy_list=enemy_list[:]
         self.interval=interval
@@ -421,35 +550,53 @@ class Wave:
                 counter+=qty
             self.spawn_index+=1
             if enemy_type=="red":
-                enemies.append(Enemy(path, speed=0.9, hp=5, color=(255,0,0), reward=10, damage=1))
+                enemies.append(Enemy(path, speed=1, hp=5, color=(255,0,0), reward=10, damage=1))
             elif enemy_type=="purple":
-                enemies.append(Enemy(path, speed=0.5, hp=25, color=(128,0,128), reward=15, damage=3))
+                enemies.append(Enemy(path, speed=0.5, hp=25, color=(148, 91, 255), reward=15, damage=3))
             elif enemy_type=="yellow":
-                enemies.append(Enemy(path, speed=2.0, hp=3, color=(255,255,0), reward=5, damage=1))
+                enemies.append(Enemy(path, speed=2.0, hp=3, color=(255, 255, 0), reward=5, damage=1))
+            elif enemy_type=="pink":
+                enemies.append(Enemy(path, speed=0.8, hp=15, color=(255, 0, 255), reward=15, damage=1))
             elif enemy_type=="black":
                 enemies.append(Enemy(path, speed=0.75, hp=200, color=(50,50,50), reward=30, damage=10))
             elif enemy_type=="green":
-                enemies.append(Enemy(path, speed=1.0, hp=10, color=(0,255,0), reward=10, camo=True, damage=2))
+                enemies.append(Enemy(path, speed=1.0, hp=10, color=(0, 255, 0), reward=10, camo=True, damage=2))
             elif enemy_type=="god":
-                enemies.append(Enemy(path, speed=0.5, hp=1000, color=(255,255,255), reward=1000, damage=19))
-            elif enemy_type=="greml":
-                enemies.append(Enemy(path, speed=2, hp=1, color=(0,255,128), reward=1, damage=1))
+                enemies.append(Enemy(path, speed=0.5, hp=1000, color=(255, 232, 232), reward=1000, damage=19))
             elif enemy_type=="gem":
                 enemies.append(Enemy(path, speed=0.9, hp=250, color=(170,255,255), reward=200, damage=0))
             elif enemy_type=="elite red":
-                enemies.append(Enemy(path, speed=1.3, hp=40, color=(104,10,10), reward=10, damage=2))
+                enemies.append(Enemy(path, speed=1.3, hp=30, color=(166, 0, 0), reward=10, damage=2))
             elif enemy_type=="elite purple":
-                enemies.append(Enemy(path, speed=0.75, hp=150, color=(60,40,178), reward=20, damage=5))
+                enemies.append(Enemy(path, speed=0.75, hp=150, color=(89, 0, 255), reward=20, damage=5))
             elif enemy_type=="elite yellow":
-                enemies.append(Enemy(path, speed=5.0, hp=10, color=(255,192,82), reward=5, damage=2))
+                enemies.append(Enemy(path, speed=5.0, hp=10, color=(255, 255, 113), reward=5, damage=2))
             elif enemy_type=="elite black":
-                enemies.append(Enemy(path, speed=1.0, hp=800, color=(0,0,0), reward=30, damage=10))
+                enemies.append(Enemy(path, speed=1.0, hp=800, color=(25,25,25), reward=30, damage=10))
+            elif enemy_type=="elite pink":
+                enemies.append(Enemy(path, speed=1, hp=75, color=(255, 107, 255), reward=15, damage=3))
             elif enemy_type=="elite green":
-                enemies.append(Enemy(path, speed=1.5, hp=10, color=(70,125,60), reward=10, camo=True, damage=2))
+                enemies.append(Enemy(path, speed=1.5, hp=50, color=(0, 163, 0), reward=10, camo=True, damage=2))
             elif enemy_type=="elite god":
-                enemies.append(Enemy(path, speed=1, hp=100000, color=(255,100,100), reward=10000, damage=99))
+                enemies.append(Enemy(path, speed=0.9, hp=10000, color=(232, 235, 255), reward=10000, damage=99))
             elif enemy_type=="elite gem":
                 enemies.append(Enemy(path, speed=1.3, hp=1000, color=(170,255,255), reward=1000, damage=0))
+            elif enemy_type=="godly red":
+                enemies.append(Enemy(path, speed=1.4, hp=60, color=(171, 59, 59), reward=10, damage=2))
+            elif enemy_type=="godly purple":
+                enemies.append(Enemy(path, speed=0.75, hp=500, color=(154, 50, 186), reward=20, damage=5))
+            elif enemy_type=="godly yellow":
+                enemies.append(Enemy(path, speed=7.5, hp=10, color=(255, 255, 195), reward=5, damage=2))
+            elif enemy_type=="godly black":
+                enemies.append(Enemy(path, speed=1.2, hp=1800, color=(0,0,0), reward=30, damage=10))
+            elif enemy_type=="godly pink":
+                enemies.append(Enemy(path, speed=1, hp=250, color=(255, 192, 255), reward=15, damage=3))
+            elif enemy_type=="godly green":
+                enemies.append(Enemy(path, speed=1.5, hp=200, color=(120, 255, 120), reward=10, camo=True, damage=2))
+            elif enemy_type=="ultimate god":
+                enemies.append(Enemy(path, speed=0.5, hp=100000, color=(255,255,255), reward=10000, damage=99))
+            elif enemy_type=="godly gem":
+                enemies.append(Enemy(path, speed=1.3, hp=5000, color=(170,255,255), reward=5000, damage=0))
         if self.spawn_index>=self.total:
             self.finished=True
 
@@ -472,13 +619,13 @@ class WaveManager:
             elif self.next_wave_id>13:
                 money+=100
             self.last_wave_time=time.time()
-        if (wave_manager.next_wave_id >= len(waves_data) and not wave_manager.active_waves and not enemies):
+        if (wave_manager.next_wave_id >= len(waves_data) and not self.active_waves and not enemies):
             win_screen()
     def update(self,enemies,path):
         for w in self.active_waves: w.update(enemies,path)
         self.active_waves=[w for w in self.active_waves if not w.finished]
 
-wave_manager=WaveManager(waves_data)
+wave_manager=WaveManager(wave_data)
 
 
 # UI
